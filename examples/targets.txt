@@ -1,0 +1,5 @@
+# One target per line. Lines starting with '#' are ignored.
+# host, host:port, or a URL — pass this file with: cryptarch scan @examples/targets.txt
+example.com
+cloudflare.com:443
+google.com
