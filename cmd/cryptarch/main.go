@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jhammant/cryptarch/internal/cbom"
+	"github.com/jhammant/cryptarch/internal/classify"
 	"github.com/jhammant/cryptarch/internal/model"
 	"github.com/jhammant/cryptarch/internal/report"
 	"github.com/jhammant/cryptarch/internal/risk"
@@ -35,6 +36,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "scan":
 		return runScan(args[1:], stdout, stderr)
+	case "explain":
+		return runExplain(args[1:], stdout)
 	case "version", "-v", "--version":
 		fmt.Fprintf(stdout, "cryptarch %s\n", version)
 		return 0
@@ -220,11 +223,69 @@ func severityRank(s string) int {
 	}
 }
 
+// runExplain makes cryptarch's reasoning inspectable: with no argument it prints
+// the methodology; with one or more algorithm names it prints the verdict and
+// why for each.
+func runExplain(args []string, stdout io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, methodology)
+		return 0
+	}
+	for _, token := range args {
+		f := classify.Identify(token)
+		fmt.Fprintf(stdout, "%s\n", token)
+		fmt.Fprintf(stdout, "  classified as:  %s\n", f.Name())
+		fmt.Fprintf(stdout, "  used for:       %s\n", f.Role)
+		if f.Primitive != "" {
+			fmt.Fprintf(stdout, "  primitive:      %s\n", f.Primitive)
+		}
+		fmt.Fprintf(stdout, "  quantum status: %s\n", strings.ToUpper(string(f.Quantum)))
+		if f.Detail != "" {
+			fmt.Fprintf(stdout, "  why:            %s\n", f.Detail)
+		}
+		fmt.Fprintln(stdout)
+	}
+	return 0
+}
+
+const methodology = `How cryptarch decides whether cryptography is quantum-vulnerable
+
+Public-key crypto (asymmetric)
+  RSA, DH, ECDH, ECDSA, EdDSA, DSA  ->  BROKEN
+  Shor's algorithm factors integers and solves discrete logs in polynomial time
+  on a quantum computer, which defeats all classical public-key crypto outright.
+
+Symmetric ciphers & hashes
+  AES-256, ChaCha20, SHA-384/512     ->  SAFE
+  AES-128, SHA-1, 3DES, RC4          ->  WEAKENED
+  Grover's algorithm only square-roots the search space, so it halves the
+  effective security level. A 256-bit key keeps a 128-bit margin; a 128-bit key
+  drops to ~64 bits and is no longer comfortable.
+
+Post-quantum (NIST standards)
+  ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205), and hybrids such as
+  X25519MLKEM768 and sntrup761x25519  ->  SAFE
+
+How findings are ranked (harvest-now-decrypt-later)
+  Confidentiality is scored above authenticity. A broken key exchange or cipher
+  leaks data an attacker can record today and decrypt once a quantum computer
+  exists, so it ranks highest. A broken signature only enables forgery after
+  that computer arrives -- it is not retroactive -- so it ranks lower.
+  Internet-facing exposure and longer data-confidentiality horizons push
+  confidentiality findings higher still.
+
+Inspect a specific algorithm:
+  cryptarch explain RSA-2048
+  cryptarch explain X25519MLKEM768
+  cryptarch explain AES-128
+`
+
 func usage(w io.Writer) {
 	fmt.Fprint(w, `cryptarch — map your cryptography before the quantum clock runs out
 
 usage:
   cryptarch scan [flags] <target>...   scan TLS/SSH endpoints and certificates
+  cryptarch explain [algorithm]        explain how vulnerability is decided
   cryptarch version
   cryptarch help
 
@@ -234,6 +295,8 @@ examples:
   cryptarch scan --ssh git.example.com
   cryptarch scan --certs /etc/ssl/certs
   cryptarch scan @targets.txt --fail-on high
+  cryptarch explain                    print the full methodology
+  cryptarch explain RSA-2048           explain one algorithm's verdict
 
 run 'cryptarch scan -h' for the full flag list.
 `)

@@ -103,15 +103,16 @@ func KeyExchange(name string) model.Finding {
 
 // SymmetricCipher classifies a bulk encryption cipher. Symmetric crypto is only
 // weakened (not broken) by Grover, and only when the security margin is thin.
+// Names are matched separator-insensitively so "AES_128", "AES-128" and
+// "AES128" are all understood.
 func SymmetricCipher(name string) model.Finding {
-	a := strings.ToUpper(name)
+	a := compact(name)
 	q := model.QuantumSafe
 	detail := "Symmetric cipher; 256-bit-class key retains margin against Grover"
 	switch {
-	case strings.Contains(a, "AES_256") || strings.Contains(a, "AES256") ||
-		strings.Contains(a, "CHACHA20"):
+	case strings.Contains(a, "AES256") || strings.Contains(a, "CHACHA20"):
 		q = model.QuantumSafe
-	case strings.Contains(a, "AES_128") || strings.Contains(a, "AES128"):
+	case strings.Contains(a, "AES128"):
 		q = model.QuantumWeakened
 		detail = "128-bit key drops to ~64-bit effective strength under Grover"
 	case strings.Contains(a, "3DES") || strings.Contains(a, "DES") ||
@@ -126,6 +127,12 @@ func SymmetricCipher(name string) model.Finding {
 		Algorithm: cipherName(a), Primitive: "ae", Role: model.RoleEncryption,
 		Quantum: q, Detail: detail,
 	}
+}
+
+// compact upper-cases a name and strips separators, so cipher names from TLS
+// suites, SSH lists and human input all normalise to the same token.
+func compact(name string) string {
+	return strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToUpper(name))
 }
 
 // Hash classifies a hash function.
@@ -152,6 +159,52 @@ func Hash(name string) model.Finding {
 		Algorithm: hashName(a), Primitive: "hash", Role: model.RoleHash,
 		Quantum: q, Detail: detail,
 	}
+}
+
+// Identify routes an arbitrary algorithm name to the most appropriate
+// classifier so the CLI can explain a single token on demand. It's a
+// best-effort guess from the name alone (e.g. "RSA" is reported as a signature,
+// its most common certificate role).
+func Identify(token string) model.Finding {
+	u := strings.ToUpper(token)
+	switch {
+	case containsAny(u, "MLKEM", "ML-KEM", "KYBER", "SNTRUP", "ECDH", "X25519",
+		"X448", "CURVE25519", "DIFFIE", "ECDHE") || strings.HasPrefix(u, "DH-") || u == "DH":
+		return KeyExchange(token)
+	case containsAny(u, "AES", "CHACHA", "3DES", "RC4", "CAMELLIA") ||
+		strings.Contains(u, "DES_"):
+		return SymmetricCipher(token)
+	case containsAny(u, "SHA", "MD5", "BLAKE"):
+		return Hash(token)
+	default:
+		return PublicKey(token, trailingInt(token))
+	}
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// trailingInt pulls a trailing key size out of a token like "RSA-2048" or
+// "RSA2048", returning 0 if there isn't one.
+func trailingInt(token string) int {
+	i := len(token)
+	for i > 0 && token[i-1] >= '0' && token[i-1] <= '9' {
+		i--
+	}
+	if i == len(token) {
+		return 0
+	}
+	n, err := strconv.Atoi(token[i:])
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 func bits(b int) string {

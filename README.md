@@ -113,6 +113,29 @@ Classical public-key crypto (RSA, DH, ECDH, ECDSA, EdDSA, DSA) is flagged as
 **broken**; thin-margin symmetric/hash primitives (AES-128, SHA-1, 3DES) as
 **weakened**; NIST PQC and 256-bit-class symmetric as **safe**.
 
+## How it decides what's vulnerable
+
+The reasoning is built into the tool, not buried in docs. `cryptarch explain`
+prints the full methodology, and `cryptarch explain <algorithm>` gives the
+verdict for a single name and *why*:
+
+```text
+$ cryptarch explain RSA-2048
+RSA-2048
+  classified as:  RSA-2048
+  used for:       signature
+  primitive:      pke
+  quantum status: BROKEN
+  why:            Integer factorisation, broken by Shor's algorithm
+```
+
+In short: **Shor's algorithm** breaks all classical public-key crypto (RSA, DH,
+ECDH, ECDSA, EdDSA, DSA) outright, so those are *broken*. **Grover's algorithm**
+only halves symmetric strength, so AES-256/ChaCha20/SHA-384+ stay *safe* while
+AES-128/SHA-1/3DES are *weakened*. NIST PQC (ML-KEM, ML-DSA, SLH-DSA) and their
+hybrids are *safe*. Every finding in a scan carries its own one-line reasoning,
+so you never have to take the verdict on faith.
+
 ## Output formats
 
 - **Text** — a prioritised migration backlog, worst first.

@@ -73,6 +73,37 @@ func TestSymmetricCipher(t *testing.T) {
 	}
 }
 
+func TestIdentify(t *testing.T) {
+	cases := []struct {
+		token    string
+		wantAlgo string
+		wantRole model.Role
+		wantQ    model.QuantumStatus
+	}{
+		{"RSA-2048", "RSA", model.RoleSignature, model.QuantumBroken},
+		{"X25519MLKEM768", "ML-KEM (hybrid)", model.RoleKeyExchange, model.QuantumSafe},
+		{"ecdh-sha2-nistp256", "ECDH", model.RoleKeyExchange, model.QuantumBroken},
+		{"AES-128", "AES-128", model.RoleEncryption, model.QuantumWeakened},
+		{"SHA-1", "SHA-1", model.RoleHash, model.QuantumWeakened},
+		{"ML-DSA", "ML-DSA", model.RoleSignature, model.QuantumSafe},
+	}
+	for _, c := range cases {
+		f := Identify(c.token)
+		if f.Algorithm != c.wantAlgo || f.Role != c.wantRole || f.Quantum != c.wantQ {
+			t.Errorf("Identify(%q) = %+v", c.token, f)
+		}
+	}
+}
+
+func TestTrailingInt(t *testing.T) {
+	cases := map[string]int{"RSA-2048": 2048, "RSA2048": 2048, "ECDSA": 0, "P-256": 256}
+	for in, want := range cases {
+		if got := trailingInt(in); got != want {
+			t.Errorf("trailingInt(%q) = %d, want %d", in, got, want)
+		}
+	}
+}
+
 func TestHash(t *testing.T) {
 	cases := []struct {
 		name  string
