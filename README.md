@@ -9,6 +9,8 @@ Cryptography Bill of Materials (CBOM) and a SARIF report on the way out.
 
 It is a single static Go binary with **no third-party dependencies**.
 
+![cryptarch scanning two live endpoints](docs/scan.png)
+
 ```text
 [CRITICAL] cloudflare.com:443  (tls-endpoint, internet)
     · cipher_suite: TLS_AES_128_GCM_SHA256
@@ -119,15 +121,7 @@ The reasoning is built into the tool, not buried in docs. `cryptarch explain`
 prints the full methodology, and `cryptarch explain <algorithm>` gives the
 verdict for a single name and *why*:
 
-```text
-$ cryptarch explain RSA-2048
-RSA-2048
-  classified as:  RSA-2048
-  used for:       signature
-  primitive:      pke
-  quantum status: BROKEN
-  why:            Integer factorisation, broken by Shor's algorithm
-```
+![cryptarch explain showing the reasoning per algorithm](docs/explain.png)
 
 In short: **Shor's algorithm** breaks all classical public-key crypto (RSA, DH,
 ECDH, ECDSA, EdDSA, DSA) outright, so those are *broken*. **Grover's algorithm**
