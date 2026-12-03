@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jhammant/cryptarch/internal/classify"
 	"github.com/jhammant/cryptarch/internal/model"
@@ -67,12 +68,30 @@ func certAsset(path string, c *x509.Certificate) model.Asset {
 		},
 	}
 	// The certificate's own key (what it authenticates with).
-	a.Findings = append(a.Findings, certPublicKey(c))
+	key := certPublicKey(c)
+	if c.IsCA && key.CNSA == model.CNSANone {
+		key.Detail += "; CA key below NSA's RSA-3072 / P-384 root baseline (PP-26-4956 step 3)"
+	}
+	a.Findings = append(a.Findings, markLongLived(key, c.NotAfter))
 	// The signature the issuer used over this certificate.
 	sig := classify.PublicKey(c.SignatureAlgorithm.String(), 0)
 	sig.Detail = "Certificate issuer signature (" + c.SignatureAlgorithm.String() + ")"
-	a.Findings = append(a.Findings, sig)
+	a.Findings = append(a.Findings, markLongLived(sig, c.NotAfter))
 	return a
+}
+
+// markLongLived flags quantum-broken trust material that stays valid past the
+// CNSA 2.0 mandate (31 Dec 2031). The risk package ranks these above ordinary
+// signatures: NSA's Dec 2026 advisory calls out roots of trust and firmware
+// signatures because they can't be swapped once fielded.
+func markLongLived(f model.Finding, notAfter time.Time) model.Finding {
+	if f.Quantum != model.QuantumBroken || !notAfter.After(classify.CNSA2Mandate) {
+		return f
+	}
+	f.LongLivedTrust = true
+	f.Detail += "; valid until " + notAfter.UTC().Format("2006-01-02") +
+		", past the 31 Dec 2031 CNSA 2.0 mandate"
+	return f
 }
 
 // parseCertificates handles both PEM bundles and raw DER.

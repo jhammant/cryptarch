@@ -40,13 +40,14 @@ func SARIF(r model.Result) ([]byte, error) {
 			run.Results = append(run.Results, sarifResult{
 				RuleID: ruleID,
 				Level:  sarifLevel(risk.SeverityFor(score)),
-				Message: sarifText{Text: fmt.Sprintf("%s on %s — %s (score %d)",
-					f.Name(), a.Target, f.Detail, score)},
+				Message: sarifText{Text: fmt.Sprintf("%s on %s — %s (score %d, %s)",
+					f.Name(), a.Target, f.Detail, score, CNSATag(f.CNSA))},
 				Locations: []sarifLocation{{
 					PhysicalLocation: sarifPhysical{
 						ArtifactLocation: sarifArtifact{URI: a.Target},
 					},
 				}},
+				Properties: sarifProps{CNSA: string(f.CNSA), LongLivedTrust: f.LongLivedTrust},
 			})
 		}
 	}
@@ -99,10 +100,18 @@ type sarifRule struct {
 }
 
 type sarifResult struct {
-	RuleID    string          `json:"ruleId"`
-	Level     string          `json:"level"`
-	Message   sarifText       `json:"message"`
-	Locations []sarifLocation `json:"locations"`
+	RuleID     string          `json:"ruleId"`
+	Level      string          `json:"level"`
+	Message    sarifText       `json:"message"`
+	Locations  []sarifLocation `json:"locations"`
+	Properties sarifProps      `json:"properties"`
+}
+
+// sarifProps carries the CNSA mapping alongside each result, so code-scanning
+// dashboards can filter on it.
+type sarifProps struct {
+	CNSA           string `json:"cnsa,omitempty"`
+	LongLivedTrust bool   `json:"longLivedTrust,omitempty"`
 }
 
 type sarifText struct {

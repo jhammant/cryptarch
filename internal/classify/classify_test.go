@@ -40,7 +40,7 @@ func TestKeyExchange(t *testing.T) {
 	}{
 		{"X25519MLKEM768", "ML-KEM (hybrid)", model.QuantumSafe},
 		{"mlkem768x25519-sha256", "ML-KEM (hybrid)", model.QuantumSafe},
-		{"sntrup761x25519-sha512", "ML-KEM (hybrid)", model.QuantumSafe},
+		{"sntrup761x25519-sha512", "sntrup761 (hybrid)", model.QuantumSafe},
 		{"ECDHE", "ECDH", model.QuantumBroken},
 		{"curve25519-sha256", "ECDH", model.QuantumBroken},
 		{"ecdh-sha2-nistp256", "ECDH", model.QuantumBroken},

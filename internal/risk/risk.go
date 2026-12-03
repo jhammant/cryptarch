@@ -5,7 +5,9 @@
 // equally urgent. A broken key exchange on an internet-facing endpoint leaks
 // confidentiality that an adversary can record *today* and decrypt later. A
 // broken signature only enables forgery once a quantum computer exists — bad,
-// but not retroactive. We score accordingly.
+// but not retroactive. We score accordingly, with one exception: trust anchors
+// that stay valid past the CNSA 2.0 mandate are raised, because they can't be
+// rotated in time.
 package risk
 
 import (
@@ -33,9 +35,18 @@ func FindingScore(f model.Finding, exposure model.Exposure, dataLifetimeYears in
 	switch f.Quantum {
 	case model.QuantumBroken:
 		// Confidentiality primitives are the harvest-now-decrypt-later targets.
-		if f.Role == model.RoleKeyExchange || f.Role == model.RoleEncryption {
+		switch {
+		case f.Role == model.RoleKeyExchange || f.Role == model.RoleEncryption:
 			base = 85
-		} else {
+		case f.LongLivedTrust:
+			// A root of trust or signing key that outlives the CNSA 2.0
+			// mandate. Forgery is still not retroactive, but NSA's Dec 2026
+			// advisory (PP-26-4956) and press release single these out: they
+			// are hard or impossible to swap once fielded, so they can't wait
+			// for the quantum computer to arrive. Still ranks below a
+			// harvestable key exchange.
+			base = 75
+		default:
 			// Signatures/auth: forgery risk, not retroactive disclosure.
 			base = 60
 		}

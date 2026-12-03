@@ -101,15 +101,29 @@ func component(a model.Asset, f model.Finding, idx int) Component {
 				ParameterSetIdentifier: f.Variant,
 			},
 		},
-		Properties: []Property{
-			{Name: "cryptarch:target", Value: a.Target},
-			{Name: "cryptarch:assetType", Value: string(a.Type)},
-			{Name: "cryptarch:role", Value: string(f.Role)},
-			{Name: "cryptarch:quantumStatus", Value: string(f.Quantum)},
-			{Name: "cryptarch:exposure", Value: string(a.Exposure)},
-			{Name: "cryptarch:detail", Value: f.Detail},
-		},
+		Properties: properties(a, f),
 	}
+}
+
+func properties(a model.Asset, f model.Finding) []Property {
+	props := []Property{
+		{Name: "cryptarch:target", Value: a.Target},
+		{Name: "cryptarch:assetType", Value: string(a.Type)},
+		{Name: "cryptarch:role", Value: string(f.Role)},
+		{Name: "cryptarch:quantumStatus", Value: string(f.Quantum)},
+	}
+	if f.CNSA != "" {
+		// CNSA suite that approves this primitive: 2.0, 1.0, none or unknown
+		// (NSA advisory PP-26-4956, Appendix Tables I and II).
+		props = append(props, Property{Name: "cryptarch:cnsa", Value: string(f.CNSA)})
+	}
+	if f.LongLivedTrust {
+		props = append(props, Property{Name: "cryptarch:longLivedTrust", Value: "true"})
+	}
+	return append(props,
+		Property{Name: "cryptarch:exposure", Value: string(a.Exposure)},
+		Property{Name: "cryptarch:detail", Value: f.Detail},
+	)
 }
 
 // cdxPrimitive maps our primitive names to the CycloneDX cryptoPrimitive enum.

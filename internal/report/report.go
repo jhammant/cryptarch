@@ -38,7 +38,9 @@ func Text(r model.Result) string {
 		parts = append(parts, "no assets")
 	}
 	b.WriteString(strings.Join(parts, "  ·  "))
-	b.WriteString("\n\n")
+	b.WriteString("\n")
+	writeCNSASummary(&b, r)
+	b.WriteString("\n")
 
 	b.WriteString("Migration backlog (most urgent first)\n")
 	b.WriteString(strings.Repeat("─", 60) + "\n")
@@ -58,10 +60,50 @@ func writeAsset(b *strings.Builder, a model.Asset) {
 		fmt.Fprintf(b, "    ! %s\n", e)
 	}
 	for _, f := range sortedFindings(a.Findings) {
-		fmt.Fprintf(b, "    %s %-22s %-12s %s\n",
-			marker(f.Quantum), f.Name(), "("+string(f.Role)+")", f.Detail)
+		fmt.Fprintf(b, "    %s %-22s %-14s %-9s %s\n",
+			marker(f.Quantum), f.Name(), "("+string(f.Role)+")", CNSATag(f.CNSA), f.Detail)
 	}
 	b.WriteString("\n")
+}
+
+// writeCNSASummary adds the CNSA lens from NSA advisory PP-26-4956: how many
+// findings sit outside both suites (the advisory's first targets), how many
+// are interim CNSA 1.0, and how many TLS endpoints already offer the CNSA 2.0
+// hybrid key exchange.
+func writeCNSASummary(b *strings.Builder, r model.Result) {
+	counts := map[model.CNSALevel]int{}
+	tlsTotal, tlsCNSA2 := 0, 0
+	for _, a := range r.Assets {
+		for _, f := range a.Findings {
+			counts[f.CNSA]++
+		}
+		if a.Type == model.AssetTLSEndpoint && len(a.Findings) > 0 {
+			tlsTotal++
+			if a.Meta["cnsa2_kex"] == "yes" {
+				tlsCNSA2++
+			}
+		}
+	}
+	fmt.Fprintf(b, "CNSA lens (NSA PP-26-4956): %d finding(s) in neither suite  ·  %d CNSA 1.0 only  ·  %d CNSA 2.0  ·  %d unknown\n",
+		counts[model.CNSANone], counts[model.CNSA1], counts[model.CNSA2], counts[model.CNSAUnknown])
+	if tlsTotal > 0 {
+		fmt.Fprintf(b, "CNSA 2.0 key exchange (SecP384r1MLKEM1024) offered by %d of %d TLS endpoint(s)\n", tlsCNSA2, tlsTotal)
+	}
+}
+
+// CNSATag renders a CNSA level as a short column label.
+func CNSATag(l model.CNSALevel) string {
+	switch l {
+	case model.CNSA2:
+		return "CNSA 2.0"
+	case model.CNSA1:
+		return "CNSA 1.0"
+	case model.CNSANone:
+		return "non-CNSA"
+	case model.CNSAUnknown:
+		return "CNSA ?"
+	}
+	return ""
 }
 
 // marker gives a quick at-a-glance symbol per quantum status.

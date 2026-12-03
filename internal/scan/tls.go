@@ -59,7 +59,7 @@ func TLS(target string, timeout time.Duration) model.Asset {
 	// Leaf certificate: its public key is what authenticates the endpoint.
 	if len(state.PeerCertificates) > 0 {
 		leaf := state.PeerCertificates[0]
-		a.Findings = append(a.Findings, certPublicKey(leaf))
+		a.Findings = append(a.Findings, markLongLived(certPublicKey(leaf), leaf.NotAfter))
 		a.Meta["cert_subject"] = leaf.Subject.CommonName
 		a.Meta["cert_issuer"] = leaf.Issuer.CommonName
 		a.Meta["cert_expiry"] = leaf.NotAfter.UTC().Format("2006-01-02")
@@ -72,27 +72,76 @@ func TLS(target string, timeout time.Duration) model.Asset {
 		a.Findings = append(a.Findings, *c)
 	}
 
-	// Key exchange: probe what the server will actually do.
-	classical := probeKEX(dialer, host, addr, classicalCurves, tls.VersionTLS12)
-	pq := probeKEX(dialer, host, addr, []tls.CurveID{tls.X25519MLKEM768}, tls.VersionTLS13)
+	// Key exchange: probe each group on its own, so the inventory says exactly
+	// which hybrids are on offer and which weaker classical curves are still
+	// accepted (NSA PP-26-4956 step 2: enable PQC, remove weaker curves).
+	var pq, classical []string
+	for _, g := range hybridGroups {
+		if probeKEX(dialer, host, addr, []tls.CurveID{g.id}, tls.VersionTLS13) {
+			pq = append(pq, g.name)
+			a.Findings = append(a.Findings, classify.KeyExchange(g.name))
+		}
+	}
+	for _, g := range classicalGroups {
+		if probeKEX(dialer, host, addr, []tls.CurveID{g.id}, tls.VersionTLS12) {
+			classical = append(classical, g.name)
+			a.Findings = append(a.Findings, classicalKEX(g.name))
+		}
+	}
+	a.Meta["pq_groups"] = listOrNone(pq)
+	a.Meta["classical_groups"] = listOrNone(classical)
+	a.Meta["cnsa2_kex"] = "no"
+	for _, g := range pq {
+		if classify.KeyExchange(g).CNSA == model.CNSA2 {
+			a.Meta["cnsa2_kex"] = "yes"
+		}
+	}
 	switch {
-	case pq && classical:
+	case len(pq) > 0 && len(classical) > 0:
 		a.Meta["pq_hybrid"] = "available-but-classical-still-accepted"
-		a.Findings = append(a.Findings, classify.KeyExchange("X25519MLKEM768"))
-		a.Findings = append(a.Findings, classicalKEX())
-	case pq && !classical:
+	case len(pq) > 0:
 		a.Meta["pq_hybrid"] = "enforced"
-		a.Findings = append(a.Findings, classify.KeyExchange("X25519MLKEM768"))
 	default:
 		a.Meta["pq_hybrid"] = "no"
-		a.Findings = append(a.Findings, classicalKEX())
+		if len(classical) == 0 {
+			// The handshake worked but no single-group probe did: record the
+			// classical exchange we know happened, group unknown.
+			a.Findings = append(a.Findings, classicalKEX(""))
+		}
 	}
 
 	return a
 }
 
-// classicalCurves are the widely deployed pre-quantum groups.
-var classicalCurves = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521}
+type kexGroup struct {
+	id   tls.CurveID
+	name string
+}
+
+// hybridGroups are the three PQ/T hybrids defined by RFC 10024, the spec NSA
+// PP-26-4956 points TLS 1.3 servers to. Only SecP384r1MLKEM1024 is built from
+// CNSA 2.0 parameters.
+var hybridGroups = []kexGroup{
+	{tls.X25519MLKEM768, "X25519MLKEM768"},
+	{tls.SecP256r1MLKEM768, "SecP256r1MLKEM768"},
+	{tls.SecP384r1MLKEM1024, "SecP384r1MLKEM1024"},
+}
+
+// classicalGroups are the widely deployed pre-quantum groups. P-384 and P-521
+// are CNSA 1.0; X25519 and P-256 are in neither suite.
+var classicalGroups = []kexGroup{
+	{tls.X25519, "X25519"},
+	{tls.CurveP256, "P-256"},
+	{tls.CurveP384, "P-384"},
+	{tls.CurveP521, "P-521"},
+}
+
+func listOrNone(items []string) string {
+	if len(items) == 0 {
+		return "none"
+	}
+	return strings.Join(items, ",")
+}
 
 // probeKEX reports whether the server completes a handshake when offered only
 // the given key-exchange groups.
@@ -111,10 +160,15 @@ func probeKEX(dialer *net.Dialer, host, addr string, curves []tls.CurveID, min u
 	return true
 }
 
-func classicalKEX() model.Finding {
-	f := classify.KeyExchange("ECDHE")
-	f.Variant = ""
+// classicalKEX records a classical ECDHE group the server accepts. group is
+// "X25519", "P-256"... or "" when we only know ECDHE happened.
+func classicalKEX(group string) model.Finding {
+	f := classify.KeyExchange("ECDHE " + group)
+	f.Variant = group
 	f.Detail = "Classical ECDHE key exchange accepted — recordable now, decryptable post-quantum"
+	if f.CNSA == model.CNSANone {
+		f.Detail += "; weaker curve, NSA PP-26-4956 says remove it"
+	}
 	return f
 }
 

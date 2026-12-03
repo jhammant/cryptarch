@@ -78,3 +78,31 @@ func TestCdxPrimitiveMapping(t *testing.T) {
 		t.Error("unknown primitive should map to other")
 	}
 }
+
+func TestComponentsCarryCNSAAndLongLivedTrust(t *testing.T) {
+	// Arrange
+	r := sampleResult()
+	r.Assets[0].Findings[0].CNSA = model.CNSANone
+	r.Assets[0].Findings[0].LongLivedTrust = true
+	r.Assets[0].Findings[1].CNSA = model.CNSANone
+
+	// Act
+	doc := Build(r)
+
+	// Assert
+	props := map[string]string{}
+	for _, p := range doc.Components[0].Properties {
+		props[p.Name] = p.Value
+	}
+	if props["cryptarch:cnsa"] != "none" {
+		t.Errorf("cryptarch:cnsa = %q, want none", props["cryptarch:cnsa"])
+	}
+	if props["cryptarch:longLivedTrust"] != "true" {
+		t.Errorf("cryptarch:longLivedTrust = %q, want true", props["cryptarch:longLivedTrust"])
+	}
+	for _, p := range doc.Components[1].Properties {
+		if p.Name == "cryptarch:longLivedTrust" {
+			t.Error("longLivedTrust should be omitted when false")
+		}
+	}
+}

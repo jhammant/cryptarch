@@ -22,7 +22,7 @@ import (
 	"github.com/jhammant/cryptarch/internal/scan"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -64,6 +64,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		sarifOut     = fs.String("sarif", "", "write a SARIF report to this file")
 		asJSON       = fs.Bool("json", false, "print the raw result as JSON instead of a text report")
 		failOn       = fs.String("fail-on", "", "exit non-zero if any asset reaches this severity (low|medium|high|critical)")
+		requireCNSA  = fs.String("require-cnsa", "", "exit non-zero if any finding falls short of this CNSA suite (1.0|2.0)")
 	)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: cryptarch scan [flags] <target>...")
@@ -71,6 +72,12 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	cnsaLevel, err := parseCNSA(*requireCNSA)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
 		return 2
 	}
 
@@ -124,7 +131,40 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	if *failOn != "" && breaches(result, *failOn) {
 		return 3
 	}
+	if cnsaLevel != "" {
+		if short := cnsaShortfalls(result, cnsaLevel); short > 0 {
+			fmt.Fprintf(stderr, "%d finding(s) fall short of CNSA %s\n", short, cnsaLevel)
+			return 3
+		}
+	}
 	return 0
+}
+
+// parseCNSA reads a --require-cnsa value. Empty means no gate.
+func parseCNSA(s string) (model.CNSALevel, error) {
+	switch strings.TrimPrefix(strings.ToLower(s), "cnsa") {
+	case "":
+		return "", nil
+	case "1", "1.0":
+		return model.CNSA1, nil
+	case "2", "2.0":
+		return model.CNSA2, nil
+	}
+	return "", fmt.Errorf("--require-cnsa: want 1.0 or 2.0, got %q", s)
+}
+
+// cnsaShortfalls counts findings that don't meet the required CNSA level.
+// Unknown counts as a shortfall: a compliance gate must not pass on a guess.
+func cnsaShortfalls(r model.Result, required model.CNSALevel) int {
+	n := 0
+	for _, a := range r.Assets {
+		for _, f := range a.Findings {
+			if !f.CNSA.Meets(required) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // scanTargets fans the work out across a bounded worker pool while preserving
@@ -240,6 +280,9 @@ func runExplain(args []string, stdout io.Writer) int {
 			fmt.Fprintf(stdout, "  primitive:      %s\n", f.Primitive)
 		}
 		fmt.Fprintf(stdout, "  quantum status: %s\n", strings.ToUpper(string(f.Quantum)))
+		if f.CNSA != "" {
+			fmt.Fprintf(stdout, "  cnsa suite:     %s\n", report.CNSATag(f.CNSA))
+		}
 		if f.Detail != "" {
 			fmt.Fprintf(stdout, "  why:            %s\n", f.Detail)
 		}
@@ -263,8 +306,24 @@ Symmetric ciphers & hashes
   drops to ~64 bits and is no longer comfortable.
 
 Post-quantum (NIST standards)
-  ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205), and hybrids such as
-  X25519MLKEM768 and sntrup761x25519  ->  SAFE
+  ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205), LMS/XMSS
+  (SP 800-208), and hybrids such as X25519MLKEM768  ->  SAFE
+
+CNSA suites (NSA advisory PP-26-4956, 2 Dec 2026)
+  Quantum-safe is not the same as CNSA. Every finding also carries the NSA
+  suite that approves it, which is what National Security Systems must use:
+  CNSA 2.0   AES-256, ML-KEM-1024, ML-DSA-87, SHA-384/512, LMS/XMSS (firmware
+             and software signing), and in TLS the RFC 10024 hybrid
+             SecP384r1MLKEM1024
+  CNSA 1.0   interim classical: ECDH/ECDSA P-384 (P-521 accepted), RSA and DH
+             of 3072 bits or more, SHA-384. Still broken by Shor's algorithm.
+  non-CNSA   in neither: X25519, P-256, EdDSA, DSA, RSA-2048, SHA-256,
+             AES-128, ChaCha20, ML-KEM-768 (so X25519MLKEM768 too), SLH-DSA,
+             HSS, XMSS^MT. The advisory says find and remove these first.
+  Dates (CNSS Policy 15, CNSA 2.0 FAQ Oct 2026): CNSA 2.0 required in new
+  NSS acquisitions from 1 Jan 2027; equipment that can't support it phased
+  out by 31 Dec 2030; CNSA 2.0 mandated by 31 Dec 2031.
+  Gate a pipeline on it with: cryptarch scan --require-cnsa 1.0 <targets>
 
 How findings are ranked (harvest-now-decrypt-later)
   Confidentiality is scored above authenticity. A broken key exchange or cipher
@@ -273,10 +332,16 @@ How findings are ranked (harvest-now-decrypt-later)
   that computer arrives -- it is not retroactive -- so it ranks lower.
   Internet-facing exposure and longer data-confidentiality horizons push
   confidentiality findings higher still.
+  One exception for signatures: a broken key or signature on a certificate
+  still valid after 31 Dec 2031 (the CNSA 2.0 mandate) is a long-lived trust
+  anchor. NSA's advisory singles these out because roots of trust and firmware
+  signatures can't be swapped once fielded, so they rank above ordinary
+  signatures, though still below a harvestable key exchange.
 
 Inspect a specific algorithm:
   cryptarch explain RSA-2048
   cryptarch explain X25519MLKEM768
+  cryptarch explain SecP384r1MLKEM1024
   cryptarch explain AES-128
 `
 
@@ -295,6 +360,7 @@ examples:
   cryptarch scan --ssh git.example.com
   cryptarch scan --certs /etc/ssl/certs
   cryptarch scan @targets.txt --fail-on high
+  cryptarch scan --require-cnsa 1.0 @targets.txt
   cryptarch explain                    print the full methodology
   cryptarch explain RSA-2048           explain one algorithm's verdict
 

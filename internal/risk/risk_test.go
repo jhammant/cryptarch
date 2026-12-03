@@ -81,3 +81,41 @@ func TestScoreResultSortsWorstFirst(t *testing.T) {
 		t.Errorf("worst asset should sort first, got %q", r.Assets[0].Target)
 	}
 }
+
+// NSA's Dec 2026 advisory (PP-26-4956) singles out roots of trust and firmware
+// signatures: a broken signature that stays valid past the CNSA 2.0 mandate
+// must rank above an ordinary broken signature.
+func TestLongLivedTrustOutranksOrdinarySignature(t *testing.T) {
+	// Arrange
+	anchor := brokenSig()
+	anchor.LongLivedTrust = true
+
+	// Act
+	anchorScore := FindingScore(anchor, model.ExposureUnknown, 10)
+	ordinaryScore := FindingScore(brokenSig(), model.ExposureUnknown, 10)
+
+	// Assert
+	if anchorScore <= ordinaryScore {
+		t.Errorf("long-lived trust anchor (%d) should outrank ordinary signature (%d)", anchorScore, ordinaryScore)
+	}
+	if got := SeverityFor(anchorScore); got != SeverityHigh {
+		t.Errorf("long-lived trust anchor severity = %s, want HIGH", got)
+	}
+}
+
+// The harvest-now-decrypt-later ordering still holds: a broken key exchange
+// outranks even a long-lived trust anchor on the same host.
+func TestKeyExchangeStillOutranksLongLivedTrust(t *testing.T) {
+	// Arrange
+	anchor := brokenSig()
+	anchor.LongLivedTrust = true
+
+	// Act
+	kex := FindingScore(brokenKEX(), model.ExposureInternet, 10)
+	sig := FindingScore(anchor, model.ExposureInternet, 10)
+
+	// Assert
+	if kex <= sig {
+		t.Errorf("broken KEX (%d) should still outrank a long-lived trust anchor (%d)", kex, sig)
+	}
+}
